@@ -74,7 +74,11 @@ func printPolicyCmd() *cobra.Command {
 				return err
 			}
 			if specificPolicyName != "" {
-				printer.Print(t.RenderManagedIAMPolicy(specificPolicyName))
+				p := t.RenderManagedIAMPolicy(specificPolicyName)
+				if p == nil {
+					return fmt.Errorf("document %q is not rendered with the given configuration", specificPolicyName)
+				}
+				printer.Print(p)
 				return nil
 			}
 

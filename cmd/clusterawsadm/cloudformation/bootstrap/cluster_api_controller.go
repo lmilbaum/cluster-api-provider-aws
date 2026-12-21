@@ -18,11 +18,13 @@ package bootstrap
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/awslabs/goformation/v4/cloudformation"
 	cfn_iam "github.com/awslabs/goformation/v4/cloudformation/iam"
 
 	infrav1 "sigs.k8s.io/cluster-api-provider-aws/v2/api/v1beta2"
+	bootstrapv1 "sigs.k8s.io/cluster-api-provider-aws/v2/cmd/clusterawsadm/api/bootstrap/v1beta1"
 	iamv1 "sigs.k8s.io/cluster-api-provider-aws/v2/iam/api/v1beta1"
 )
 
@@ -42,7 +44,7 @@ func (t Template) controllersPolicyRoleAttachments() []string {
 	attachments := []string{
 		cloudformation.Ref(AWSIAMRoleControllers),
 	}
-	if !t.Spec.ControlPlane.DisableClusterAPIControllerPolicyAttachment {
+	if t.Spec.AccountType != bootstrapv1.AccountTypeWorkload && !t.Spec.ControlPlane.DisableClusterAPIControllerPolicyAttachment {
 		attachments = append(
 			attachments,
 			cloudformation.Ref(AWSIAMRoleControlPlane),
@@ -52,6 +54,13 @@ func (t Template) controllersPolicyRoleAttachments() []string {
 }
 
 func (t Template) controllersTrustPolicy(eksEnabled bool) *iamv1.PolicyDocument {
+	if t.Spec.AccountType == bootstrapv1.AccountTypeWorkload {
+		// The controllers run in another account, so only the supplied principals may assume this role.
+		return &iamv1.PolicyDocument{
+			Version:   iamv1.CurrentVersion,
+			Statement: t.Spec.ClusterAPIControllers.TrustStatements,
+		}
+	}
 	policyDocument := ec2AssumeRolePolicy(eksEnabled)
 	policyDocument.Statement = append(policyDocument.Statement, t.Spec.ClusterAPIControllers.TrustStatements...)
 	return policyDocument
@@ -76,6 +85,9 @@ func (t Template) controllersRolePolicy() []cfn_iam.Role_Policy {
 
 // ControllersPolicy will create a policy from a Template for AWS Controllers.
 func (t Template) ControllersPolicy() *iamv1.PolicyDocument {
+	if t.Spec.AccountType == bootstrapv1.AccountTypeManagement {
+		return t.managementControllersPolicy()
+	}
 	statement := []iamv1.StatementEntry{
 		{
 			Effect:   iamv1.EffectAllow,
@@ -291,7 +303,7 @@ func (t Template) ControllersPolicy() *iamv1.PolicyDocument {
 	if t.Spec.AllowAssumeRole {
 		statement = append(statement, iamv1.StatementEntry{
 			Effect:   iamv1.EffectAllow,
-			Resource: t.allowedEC2InstanceProfiles(),
+			Resource: t.assumableRoles(),
 			Action: iamv1.Actions{
 				"sts:AssumeRole",
 			},
@@ -317,24 +329,31 @@ func (t Template) ControllersPolicy() *iamv1.PolicyDocument {
 		})
 	}
 	if t.Spec.EventBridge.Enable {
+		actions := iamv1.Actions{
+			"events:DeleteRule",
+			"events:DescribeRule",
+			"events:ListTargetsByRule",
+			"events:PutRule",
+			"events:PutTargets",
+			"events:RemoveTargets",
+			"sqs:CreateQueue",
+			"sqs:DeleteMessage",
+			"sqs:DeleteQueue",
+			"sqs:GetQueueAttributes",
+			"sqs:GetQueueUrl",
+			"sqs:ReceiveMessage",
+			"sqs:SetQueueAttributes",
+		}
+		if t.Spec.AccountType == bootstrapv1.AccountTypeWorkload {
+			// Instance-state messages are received and deleted by the management account's poller.
+			actions = slices.DeleteFunc(actions, func(a string) bool {
+				return a == "sqs:DeleteMessage" || a == "sqs:ReceiveMessage"
+			})
+		}
 		statement = append(statement, iamv1.StatementEntry{
 			Effect:   iamv1.EffectAllow,
 			Resource: iamv1.Resources{iamv1.Any},
-			Action: iamv1.Actions{
-				"events:DeleteRule",
-				"events:DescribeRule",
-				"events:ListTargetsByRule",
-				"events:PutRule",
-				"events:PutTargets",
-				"events:RemoveTargets",
-				"sqs:CreateQueue",
-				"sqs:DeleteMessage",
-				"sqs:DeleteQueue",
-				"sqs:GetQueueAttributes",
-				"sqs:GetQueueUrl",
-				"sqs:ReceiveMessage",
-				"sqs:SetQueueAttributes",
-			},
+			Action:   actions,
 		})
 	}
 
@@ -531,6 +550,51 @@ func (t Template) ControllersPolicyEKS() *iamv1.PolicyDocument {
 		Version:   iamv1.CurrentVersion,
 		Statement: statements,
 	}
+}
+
+// managementControllersPolicy is the policy for the account that hosts the controllers. It grants only
+// the calls made in that account: assuming the workload roles and polling the instance-state queues.
+func (t Template) managementControllersPolicy() *iamv1.PolicyDocument {
+	assumeRoleActions := iamv1.Actions{"sts:AssumeRole"}
+	if !t.Spec.EKS.Disable {
+		// EKS Pod Identity session tags are transitive and are passed on to the AssumeRole call into the
+		// workload account, so sts:TagSession is granted here too, as in AWS's cross-account example.
+		assumeRoleActions = append(assumeRoleActions, "sts:TagSession")
+	}
+	statement := []iamv1.StatementEntry{
+		{
+			Effect:   iamv1.EffectAllow,
+			Resource: t.assumableRoles(),
+			Action:   assumeRoleActions,
+		},
+	}
+	if t.Spec.EventBridge.Enable {
+		statement = append(statement, iamv1.StatementEntry{
+			Effect:   iamv1.EffectAllow,
+			Resource: iamv1.Resources{"arn:*:sqs:*:*:*-queue"},
+			Action: iamv1.Actions{
+				"sqs:DeleteMessage",
+				"sqs:GetQueueUrl",
+				"sqs:ReceiveMessage",
+			},
+		})
+	}
+
+	return &iamv1.PolicyDocument{
+		Version:   iamv1.CurrentVersion,
+		Statement: statement,
+	}
+}
+
+// assumableRoles returns the role ARNs the controllers may assume.
+func (t Template) assumableRoles() iamv1.Resources {
+	if len(t.Spec.AssumableRoleARNs) > 0 {
+		return t.Spec.AssumableRoleARNs
+	}
+	if t.Spec.AccountType == bootstrapv1.AccountTypeManagement {
+		return iamv1.Resources{fmt.Sprintf("arn:*:iam::*:role/%s", t.NewManagedName("controllers"))}
+	}
+	return t.allowedEC2InstanceProfiles()
 }
 
 func (t Template) allowedEC2InstanceProfiles() iamv1.Resources {

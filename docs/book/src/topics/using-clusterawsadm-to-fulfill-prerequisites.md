@@ -108,35 +108,58 @@ spec:
 
 #### Cross Account Role Assumption
 
-CAPA, by default, does not provide the necessary permissions to allow cross-account role assumption, which can be used to manage clusters in other environments. This is documented [here](multitenancy.md#necessary-permissions-for-assuming-a-role). The 'sts:AssumeRole' permissions can be added via the following configuration on the manager account configuration:
+CAPA, by default, does not provide the necessary permissions to allow cross-account role assumption, which can be used to manage clusters in other environments. This is documented [here](multitenancy.md#necessary-permissions-for-assuming-a-role).
+
+To split the permissions between a management account and workload accounts, set `accountType` in each account's configuration and render a separate stack for each one.
+
+The management account runs the controllers. Its stack grants only the permission to assume the workload roles listed in `assumableRoleARNs`. It does not grant the permissions to create AWS resources:
 
 ```yaml
 apiVersion: bootstrap.aws.infrastructure.cluster.x-k8s.io/v1beta1
 kind: AWSIAMConfiguration
 spec:
-  ...
-  allowAssumeRole: true
-  ...
+  accountType: Management
+  assumableRoleARNs:
+  - arn:aws:iam::<WORKLOAD_ACCOUNT>:role/controllers.cluster-api-provider-aws.sigs.k8s.io
 ```
 
-The above will give the controller to have the necessary permissions needed in order for it to manage clusters in other accounts using the AWSClusterRoleIdentity. Please note, the above should only be applied to the account where CAPA is running. To allow CAPA to assume the roles in the managed/target accounts, the following configuration needs to be used:
+Each workload account runs the clusters. Its controllers role trusts only the principals listed in `trustStatements`, and it has the permissions to create the AWS resources for those clusters:
+
 ```yaml
 apiVersion: bootstrap.aws.infrastructure.cluster.x-k8s.io/v1beta1
 kind: AWSIAMConfiguration
 spec:
-  ...
+  accountType: Workload
   clusterAPIControllers:
-    disabled: false
     trustStatements:
-    - Action:
-      - "sts:AssumeRole"
-      Effect: "Allow"
+    - Effect: Allow
       Principal:
         AWS:
-        - "arn:aws:iam::<manager account>:role/controllers.cluster-api-provider-aws.sigs.k8s.io"
-  ...
+        - arn:aws:iam::<MANAGEMENT_ACCOUNT>:role/controllers.cluster-api-provider-aws.sigs.k8s.io
+      Action:
+      - sts:AssumeRole
+      - sts:TagSession
+      Condition:
+        StringEquals:
+          "sts:ExternalId": <EXTERNAL_ID>
 ```
 
+Render and check each stack before applying it:
+
+```bash
+clusterawsadm bootstrap iam print-policy --config management.yaml --document AWSIAMManagedPolicyControllers
+clusterawsadm bootstrap iam create-cloudformation-stack --config management.yaml
+```
+
+Keep these in mind when you use this configuration:
+
+* The workload role's trust policy needs `sts:TagSession` for EKS Pod Identity, as in the Workload example above and AWS's cross-account example. Pod Identity session tags are transitive, so they are passed on to the `AssumeRole` call. The management stack also grants `sts:TagSession` when EKS is enabled, as AWS's example does for the source role. AWS does not say whether the source side strictly requires it.
+* Explicit `assumableRoleARNs` are required whenever the workload controllers role name differs from the management stack's controllers role name: a different `namePrefix` or `nameSuffix`, or an IAM path set with `controlPlane.path`. The default matches only the management stack's own controllers role name in any account, so `AssumeRole` is otherwise denied. Set the exact workload role ARNs for the tightest scope.
+* With `accountType: Management`, every cluster must reference an `AWSClusterRoleIdentity`. The controllers' own credentials cannot create AWS resources in this stack, so clusters without one are denied.
+* If `bootstrapUser.enable` is true, the bootstrap user's group also receives only the reduced policy.
+* An account that hosts both the controllers and CAPA clusters should leave `accountType` unset, which renders the full policy. Alternatively, render a `Workload` stack with a different `stackName` and `nameSuffix` (or `namePrefix`). The management stack then needs an explicit `assumableRoleARNs` entry for that role, and the EKS service roles must be disabled in one of the two stacks, because their names do not change.
+* Older `clusterawsadm` versions ignore `accountType` and `assumableRoleARNs` and render the full policy. Check the output of `print-policy` with the version you are using before applying the stack.
+* Cross-account EventBridge instance-state events do not work today, because the instance-state poller looks for its queue in the management account. The examples above therefore leave `eventBridge` disabled.
 
 ### Without `clusterawsadm`
 

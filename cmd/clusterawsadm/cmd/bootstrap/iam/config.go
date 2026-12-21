@@ -77,9 +77,13 @@ func getBootstrapTemplate(cmd *cobra.Command) (*bootstrap.Template, error) {
 		return nil, err
 	}
 
-	return &bootstrap.Template{
+	t := &bootstrap.Template{
 		Spec: &iamConfiguration.Spec,
-	}, nil
+	}
+	if err := t.Validate(); err != nil {
+		return nil, err
+	}
+	return t, nil
 }
 
 func addConfigFlag(c *cobra.Command) {

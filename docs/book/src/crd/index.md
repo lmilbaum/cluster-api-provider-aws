@@ -1255,6 +1255,35 @@ bool
 <p>AllowAssumeRole enables the sts:AssumeRole permission within the CAPA policies</p>
 </td>
 </tr>
+<tr>
+<td>
+<code>accountType</code><br/>
+<em>
+<a href="#bootstrap.aws.infrastructure.cluster.x-k8s.io/v1beta1.AccountType">
+AccountType
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>AccountType selects which side of a multi-account deployment the stack is for.
+When empty, one account hosts both the controllers and the clusters.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>assumableRoleARNs</code><br/>
+<em>
+[]string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>AssumableRoleARNs restricts which roles the controllers may assume. Each entry must be an IAM
+role ARN, and it is an error unless sts:AssumeRole is granted (AccountType Management, or
+AllowAssumeRole). With AccountType Management it defaults to the controllers role name in any account.</p>
+</td>
+</tr>
 </table>
 </td>
 </tr>
@@ -1467,6 +1496,35 @@ bool
 <p>AllowAssumeRole enables the sts:AssumeRole permission within the CAPA policies</p>
 </td>
 </tr>
+<tr>
+<td>
+<code>accountType</code><br/>
+<em>
+<a href="#bootstrap.aws.infrastructure.cluster.x-k8s.io/v1beta1.AccountType">
+AccountType
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>AccountType selects which side of a multi-account deployment the stack is for.
+When empty, one account hosts both the controllers and the clusters.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>assumableRoleARNs</code><br/>
+<em>
+[]string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>AssumableRoleARNs restricts which roles the controllers may assume. Each entry must be an IAM
+role ARN, and it is an error unless sts:AssumeRole is granted (AccountType Management, or
+AllowAssumeRole). With AccountType Management it defaults to the controllers role name in any account.</p>
+</td>
+</tr>
 </tbody>
 </table>
 <h3 id="bootstrap.aws.infrastructure.cluster.x-k8s.io/v1beta1.AWSIAMRoleSpec">AWSIAMRoleSpec
@@ -1569,6 +1627,29 @@ Tags
 </td>
 </tr>
 </tbody>
+</table>
+<h3 id="bootstrap.aws.infrastructure.cluster.x-k8s.io/v1beta1.AccountType">AccountType
+(<code>string</code> alias)</p></h3>
+<p>
+(<em>Appears on:</em><a href="#bootstrap.aws.infrastructure.cluster.x-k8s.io/v1beta1.AWSIAMConfigurationSpec">AWSIAMConfigurationSpec</a>)
+</p>
+<p>
+<p>AccountType selects which side of a multi-account deployment the stack is for.</p>
+</p>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr><td><p>&#34;Management&#34;</p></td>
+<td><p>AccountTypeManagement renders the policies for the account that hosts the controllers.</p>
+</td>
+</tr><tr><td><p>&#34;Workload&#34;</p></td>
+<td><p>AccountTypeWorkload renders the policies for an account that hosts workload clusters.</p>
+</td>
+</tr></tbody>
 </table>
 <h3 id="bootstrap.aws.infrastructure.cluster.x-k8s.io/v1beta1.BootstrapUser">BootstrapUser
 </h3>

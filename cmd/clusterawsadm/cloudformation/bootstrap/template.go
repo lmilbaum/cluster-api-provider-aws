@@ -20,7 +20,9 @@ package bootstrap
 
 import (
 	"fmt"
+	"strings"
 
+	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/awslabs/goformation/v4/cloudformation"
 	cfn_iam "github.com/awslabs/goformation/v4/cloudformation/iam"
 
@@ -99,7 +101,7 @@ func (t Template) RenderCloudFormation() *cloudformation.Template {
 		Roles:             t.controllersPolicyRoleAttachments(),
 	}
 
-	if !t.Spec.EKS.Disable {
+	if !t.Spec.EKS.Disable && t.Spec.AccountType != bootstrapv1.AccountTypeManagement {
 		template.Resources[string(ControllersPolicyEKS)] = &cfn_iam.ManagedPolicy{
 			ManagedPolicyName: t.NewManagedName("controllers-eks"),
 			Description:       `For the Kubernetes Cluster API Provider AWS Controllers`,
@@ -172,11 +174,13 @@ func (t Template) RenderCloudFormation() *cloudformation.Template {
 		},
 	}
 
-	template.Resources[AWSIAMInstanceProfileControllers] = &cfn_iam.InstanceProfile{
-		InstanceProfileName: t.NewManagedName("controllers"),
-		Roles: []string{
-			cloudformation.Ref(AWSIAMRoleControllers),
-		},
+	if t.Spec.AccountType != bootstrapv1.AccountTypeWorkload {
+		template.Resources[AWSIAMInstanceProfileControllers] = &cfn_iam.InstanceProfile{
+			InstanceProfileName: t.NewManagedName("controllers"),
+			Roles: []string{
+				cloudformation.Ref(AWSIAMRoleControllers),
+			},
+		}
 	}
 
 	template.Resources[AWSIAMInstanceProfileNodes] = &cfn_iam.InstanceProfile{
@@ -222,6 +226,37 @@ func (t Template) RenderCloudFormation() *cloudformation.Template {
 	}
 
 	return template
+}
+
+// Validate returns an error if the Template's configuration cannot be rendered.
+func (t Template) Validate() error {
+	switch t.Spec.AccountType {
+	case "", bootstrapv1.AccountTypeManagement:
+	case bootstrapv1.AccountTypeWorkload:
+		if len(t.Spec.ClusterAPIControllers.TrustStatements) == 0 {
+			return fmt.Errorf("accountType %q requires clusterAPIControllers.trustStatements", bootstrapv1.AccountTypeWorkload)
+		}
+	default:
+		return fmt.Errorf("unknown accountType %q", t.Spec.AccountType)
+	}
+	if len(t.Spec.AssumableRoleARNs) == 0 {
+		return nil
+	}
+	if t.Spec.AccountType != bootstrapv1.AccountTypeManagement && !t.Spec.AllowAssumeRole {
+		return fmt.Errorf("assumableRoleARNs %q requires sts:AssumeRole: set allowAssumeRole or accountType %q", t.Spec.AssumableRoleARNs, bootstrapv1.AccountTypeManagement)
+	}
+	for i, roleARN := range t.Spec.AssumableRoleARNs {
+		if !isIAMRoleARN(roleARN) {
+			return fmt.Errorf("assumableRoleARNs[%d] %q is not an IAM role ARN", i, roleARN)
+		}
+	}
+	return nil
+}
+
+// isIAMRoleARN reports whether s is an IAM role ARN. Wildcards are allowed in its fields.
+func isIAMRoleARN(s string) bool {
+	parsed, err := arn.Parse(s)
+	return err == nil && parsed.Service == "iam" && strings.HasPrefix(parsed.Resource, "role/") && len(parsed.Resource) > len("role/")
 }
 
 func ec2AssumeRolePolicy(eksEnabled bool) *iamv1.PolicyDocument {

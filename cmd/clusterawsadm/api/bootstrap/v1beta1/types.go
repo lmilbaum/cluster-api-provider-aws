@@ -178,6 +178,16 @@ type S3Buckets struct {
 	NamePrefix string `json:"namePrefix"`
 }
 
+// AccountType selects which side of a multi-account deployment the stack is for.
+type AccountType string
+
+const (
+	// AccountTypeManagement renders the policies for the account that hosts the controllers.
+	AccountTypeManagement AccountType = "Management"
+	// AccountTypeWorkload renders the policies for an account that hosts workload clusters.
+	AccountTypeWorkload AccountType = "Workload"
+)
+
 // AWSIAMConfigurationSpec defines the specification of the AWSIAMConfiguration.
 type AWSIAMConfigurationSpec struct {
 	// NamePrefix will be prepended to every AWS IAM role, user and policy created by clusterawsadm. Defaults to "".
@@ -235,6 +245,18 @@ type AWSIAMConfigurationSpec struct {
 
 	// AllowAssumeRole enables the sts:AssumeRole permission within the CAPA policies
 	AllowAssumeRole bool `json:"allowAssumeRole,omitempty"`
+
+	// AccountType selects which side of a multi-account deployment the stack is for.
+	// When empty, one account hosts both the controllers and the clusters.
+	// +kubebuilder:validation:Enum=Management;Workload
+	// +optional
+	AccountType AccountType `json:"accountType,omitempty"`
+
+	// AssumableRoleARNs restricts which roles the controllers may assume. Each entry must be an IAM
+	// role ARN, and it is an error unless sts:AssumeRole is granted (AccountType Management, or
+	// AllowAssumeRole). With AccountType Management it defaults to the controllers role name in any account.
+	// +optional
+	AssumableRoleARNs []string `json:"assumableRoleARNs,omitempty"`
 }
 
 // GetObjectKind returns the AAWSIAMConfiguration's TypeMeta.
